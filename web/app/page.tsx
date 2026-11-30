@@ -1,109 +1,29 @@
 "use client";
-import { useEffect, useState } from "react";
-const API = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5101") + "/api/v1";
-type P = { id: number; name: string; category: string; emoji: string; price_cents: number; stock: number };
-type U = { email: string; role: string };
-const money = (c: number) => "₹" + (c / 100).toLocaleString("en-IN");
-const CATS = ["all", "fashion", "electronics", "home", "grocery", "fitness"];
-
-export default function Home() {
-  const [items, setItems] = useState<P[]>([]); const [q, setQ] = useState(""); const [cat, setCat] = useState("all");
-  const [cart, setCart] = useState<Record<number, number>>({}); const [tok, setTok] = useState(""); const [user, setUser] = useState<U | null>(null);
-  const [orders, setOrders] = useState<any[]>([]); const [recs, setRecs] = useState<any>(null);
-  const [msg, setMsg] = useState(""); const [em, setEm] = useState(""); const [pw, setPw] = useState(""); const [role, setRole] = useState("customer");
-  const [np, setNp] = useState({ name: "", category: "home", price: "", stock: "" });
-
-  const api = async (p: string, o: any = {}) => {
-    const r = await fetch(API + p, { ...o, headers: { "content-type": "application/json", ...(tok && { authorization: "Bearer " + tok }), ...o.headers }, body: o.body && JSON.stringify(o.body) });
-    return { ok: r.ok, d: await r.json() };
-  };
-  const load = async () => { const r = await api(`/products?q=${encodeURIComponent(q)}${cat !== "all" ? "&category=" + cat : ""}`); setItems(r.d.items || []);
-    const rc = await api(`/recommendations?category=${cat === "all" ? "" : cat}`); setRecs(rc.d); };
-  const loadOrders = async () => { if (tok) setOrders((await api("/orders")).d || []); };
-  useEffect(() => { load().catch(() => setMsg("API se connect nahi ho pa raha. Docker chal raha hai?")); }, [q, cat]);
-  useEffect(() => { loadOrders(); }, [tok]);
-
-  const auth = async (kind: "login" | "register") => {
-    const r = await api(`/auth/${kind}`, { method: "POST", body: { email: em, password: pw, role } });
-    if (!r.ok) return setMsg(r.d.error); setTok(r.d.token); setUser(r.d.user); setMsg(`Welcome, ${r.d.user.email}`);
-  };
-  const checkout = async () => {
-    if (!tok) return setMsg("Checkout se pehle login karein.");
-    const r = await api("/orders", { method: "POST", headers: { "idempotency-key": crypto.randomUUID() },
-      body: { items: Object.entries(cart).map(([id, qty]) => ({ productId: +id, qty })) } });
-    if (!r.ok) return setMsg(r.d.error === "out_of_stock" ? "Ek item stock se bahar ho gaya. Cart check karein." : r.d.error);
-    setCart({}); setMsg("Order placed! Neeche 'My orders' me payment karein."); load(); loadOrders();
-  };
-  const pay = async (id: number) => { await api(`/orders/${id}/sandbox-pay`, { method: "POST" }); loadOrders(); };
-  const addProduct = async () => {
-    const r = await api("/seller/products", { method: "POST", body: { ...np, price: +np.price, stock: +np.stock } });
-    setMsg(r.ok ? "Product listed" : r.d.error); load();
-  };
-  const total = Object.entries(cart).reduce((s, [id, n]) => s + (items.find(i => i.id === +id)?.price_cents || 0) * n, 0);
-
-  return (<main>
-    <header className="bg-ink text-white">
-      <div className="mx-auto max-w-6xl px-5 py-10 grid md:grid-cols-2 gap-8 items-center">
-        <div>
-          <h1 className="text-5xl font-extrabold leading-tight">Sellers list it.<br />Shoppers grab it.</h1>
-          <p className="mt-4 text-slate-300 max-w-md">Jab sirf ek piece bacha ho, sirf ek khareedaar jeetta hai. Stock real time me guard hota hai.</p>
-          <input aria-label="Search products" value={q} onChange={e => setQ(e.target.value)} placeholder="Search kurta, earbuds, diya…"
-            className="mt-6 w-full max-w-md rounded-full px-5 py-3 text-ink" />
-        </div>
-        <div className="rounded-3xl bg-coral p-6 text-white">
-          <p className="text-sm font-semibold">Aapka account</p>
-          {user ? <p className="mt-2 text-2xl font-bold">{user.email} <span className="text-sm font-normal">({user.role})</span></p> : (
-            <div className="mt-3 grid gap-2">
-              <input aria-label="Email" placeholder="Email" value={em} onChange={e => setEm(e.target.value)} className="rounded-lg px-3 py-2 text-ink" />
-              <input aria-label="Password" type="password" placeholder="Password (8+)" value={pw} onChange={e => setPw(e.target.value)} className="rounded-lg px-3 py-2 text-ink" />
-              <select aria-label="Role" value={role} onChange={e => setRole(e.target.value)} className="rounded-lg px-3 py-2 text-ink"><option value="customer">Customer</option><option value="seller">Seller</option></select>
-              <div className="flex gap-2"><button onClick={() => auth("login")} className="flex-1 rounded-lg bg-ink py-2 font-semibold">Log in</button>
-                <button onClick={() => auth("register")} className="flex-1 rounded-lg bg-white py-2 font-semibold text-coral">Sign up</button></div>
-            </div>)}
-        </div>
-      </div>
-    </header>
-
-    {msg && <div role="status" className="mx-auto mt-4 max-w-6xl rounded-xl bg-white px-5 py-3 font-semibold text-sea shadow">{msg}</div>}
-
-    <section className="mx-auto max-w-6xl px-5 py-8">
-      <div className="flex flex-wrap gap-2">{CATS.map(c => <button key={c} onClick={() => setCat(c)}
-        className={`rounded-full px-4 py-1.5 font-semibold capitalize ${cat === c ? "bg-sea text-white" : "bg-white"}`}>{c}</button>)}</div>
-      {items.length === 0 && <p className="mt-8 text-slate-500">Koi product nahi mila. Search ya category badal kar dekhein.</p>}
-      <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        {items.map(p => <article key={p.id} className="rounded-2xl bg-white p-4 shadow-sm">
-          <div className="grid h-28 place-items-center rounded-xl bg-mist text-6xl">{p.emoji}</div>
-          <h3 className="mt-3 font-semibold">{p.name}</h3>
-          <p className="text-xl font-extrabold">{money(p.price_cents)}</p>
-          <p className={`text-sm ${p.stock <= 3 ? "font-bold text-coral" : "text-slate-500"}`}>{p.stock === 0 ? "Sold out" : p.stock <= 3 ? `Sirf ${p.stock} bacha` : `${p.stock} in stock`}</p>
-          <button disabled={!p.stock} onClick={() => setCart(c => ({ ...c, [p.id]: Math.min((c[p.id] || 0) + 1, p.stock) }))}
-            className="mt-3 w-full rounded-lg bg-ink py-2 font-semibold text-white disabled:opacity-40">Add to cart</button>
-        </article>)}
-      </div>
-    </section>
-
-    <section className="mx-auto grid max-w-6xl gap-6 px-5 pb-10 md:grid-cols-2">
-      <div className="rounded-2xl bg-white p-5"><h2 className="text-xl font-bold">Cart</h2>
-        {Object.keys(cart).length === 0 ? <p className="mt-2 text-slate-500">Cart khali hai. Koi product add karein.</p> : <>
-          {Object.entries(cart).map(([id, n]) => <p key={id} className="mt-1">{items.find(i => i.id === +id)?.name} × {n}</p>)}
-          <p className="mt-3 text-lg font-extrabold">Total {money(total)}</p>
-          <button onClick={checkout} className="mt-3 rounded-lg bg-coral px-5 py-2 font-semibold text-white">Place order</button></>}
-      </div>
-      <div className="rounded-2xl bg-white p-5"><h2 className="text-xl font-bold">My orders</h2>
-        {orders.length === 0 && <p className="mt-2 text-slate-500">Login karke order karein, yahan dikhega.</p>}
-        {orders.map(o => <div key={o.id} className="mt-2 flex items-center justify-between"><span>#{o.id} · {money(o.total_cents)} · <b>{o.status}</b></span>
-          {o.status === "pending" && <button onClick={() => pay(o.id)} className="rounded-lg bg-sea px-3 py-1 text-white">Pay (sandbox)</button>}</div>)}
-      </div>
-      {recs?.items?.length > 0 && <div className="rounded-2xl bg-white p-5 md:col-span-2"><h2 className="text-xl font-bold">Recommended for you</h2>
-        <p className="text-sm text-slate-500">{recs.reason}</p>
-        <div className="mt-2 flex flex-wrap gap-3">{recs.items.map((r: any) => <span key={r.id} className="rounded-full bg-mist px-4 py-2">{r.emoji} {r.name}</span>)}</div></div>}
-      {user && ["seller", "admin"].includes(user.role) && <div className="rounded-2xl bg-white p-5 md:col-span-2"><h2 className="text-xl font-bold">Seller: list a product</h2>
-        <div className="mt-3 grid gap-2 sm:grid-cols-5">
-          <input aria-label="Name" placeholder="Name" value={np.name} onChange={e => setNp({ ...np, name: e.target.value })} className="rounded-lg border px-3 py-2" />
-          <select aria-label="Category" value={np.category} onChange={e => setNp({ ...np, category: e.target.value })} className="rounded-lg border px-3 py-2">{CATS.slice(1).map(c => <option key={c}>{c}</option>)}</select>
-          <input aria-label="Price" placeholder="Price ₹" value={np.price} onChange={e => setNp({ ...np, price: e.target.value })} className="rounded-lg border px-3 py-2" />
-          <input aria-label="Stock" placeholder="Stock" value={np.stock} onChange={e => setNp({ ...np, stock: e.target.value })} className="rounded-lg border px-3 py-2" />
-          <button onClick={addProduct} className="rounded-lg bg-sea font-semibold text-white">List product</button></div></div>}
-    </section>
-  </main>);
+import {useEffect,useState} from 'react';
+const API=(process.env.NEXT_PUBLIC_API_URL||'http://localhost:5101')+'/api/v1';
+const money=(n:number)=>'₹'+(n/100).toLocaleString('en-IN');
+const cats=['all','fashion','electronics','home','grocery','fitness'];
+type Product={id:number;name:string;category:string;emoji:string;price_cents:number;stock:number};
+type Order={id:number;total_cents:number;status:string;shipping_status:string;created_at:string};
+export default function Home(){
+ const [tab,T]=useState('Shop'),[products,P]=useState<Product[]>([]),[q,Q]=useState(''),[cat,C]=useState('all'),[cart,B]=useState<Record<number,{p:Product;n:number}>>({}),[token,K]=useState(''),[user,U]=useState<any>(null),[orders,O]=useState<Order[]>([]),[own,S]=useState<Product[]>([]),[ops,A]=useState<{products:Product[];orders:Order[]}>({products:[],orders:[]}),[rec,R]=useState<any>(null),[msg,M]=useState(''),[email,E]=useState(''),[password,W]=useState(''),[role,L]=useState('customer'),[form,F]=useState({name:'',category:'home',price:'',stock:''}),[edits,D]=useState<Record<number,string>>({}),[busy,G]=useState(false);
+ const request=async(path:string,method='GET',body?:any,headers:any={})=>{const r=await fetch(API+path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d;};
+ const run=async(f:()=>Promise<void>)=>{G(true);try{await f()}catch(e){M(e instanceof Error?e.message:'Request failed')}finally{G(false)}};
+ const refresh=async()=>{P((await request('/products?limit=50')).items);R(await request('/recommendations?category='+encodeURIComponent(cat)));if(token){O(await request('/orders'));if(user?.role==='seller')S(await request('/seller/products'));if(user?.role==='admin')A(await request('/operations'));}};
+ useEffect(()=>{refresh().catch(e=>M(e.message))},[token,cat]);
+ const auth=(kind:string)=>run(async()=>{const d=await request('/auth/'+kind,'POST',{email,password,role});K(d.token);U(d.user);W('');T('Shop');M('Welcome '+d.user.email)});
+ const count=Object.values(cart).reduce((s,x)=>s+x.n,0),total=Object.values(cart).reduce((s,x)=>s+x.n*x.p.price_cents,0);
+ const inventory=user?.role==='admin'?ops.products:user?.role==='seller'?own:products;
+ const visible=products.filter(p=>(cat==='all'||p.category===cat)&&p.name.toLowerCase().includes(q.toLowerCase()));
+ const add=(p:Product)=>B(old=>({...old,[p.id]:{p,n:Math.min((old[p.id]?.n||0)+1,p.stock,10)}}));
+ const stockTable=(rows:Product[],editable=false)=><div className="tablewrap"><table><thead><tr><th>Product / SKU</th><th>Category</th><th>Available</th><th>Condition</th>{editable&&<th>Update stock</th>}</tr></thead><tbody>{rows.map(p=><tr key={p.id}><td>{p.emoji} {p.name}<small>MS-{p.id}</small></td><td>{p.category}</td><td>{p.stock}</td><td><span className={'pill '+(p.stock<=3?'warn':'')}>{p.stock===0?'Sold out':p.stock<=3?'Low stock':'In stock'}</span></td>{editable&&<td><input className="stockinput" aria-label={'Stock '+p.name} type="number" min="0" value={edits[p.id]??p.stock} onChange={e=>D({...edits,[p.id]:e.target.value})}/><button disabled={busy} onClick={()=>run(async()=>{await request('/seller/products/'+p.id+'/stock','PATCH',{stock:Number(edits[p.id]??p.stock)});await refresh();M('Stock updated')})}>Save</button></td>}</tr>)}</tbody></table></div>;
+ const orderCards=(rows:Order[],shipping=false,admin=false)=><div className="stack">{!rows.length&&<p className="muted">No orders to display.</p>}{rows.map(o=>{const stages=['awaiting','packed','shipped','delivered'],idx=stages.indexOf(o.shipping_status||'awaiting');return <article className="panel" key={o.id}><div className="line"><div><small>ORDER / MS-{o.id}</small><h3>{money(o.total_cents)}</h3></div><span className="pill">{o.status}</span></div>{shipping&&<><div className="steps">{stages.map((s,i)=><span key={s} className={i<=idx&&o.status==='paid'?'active':''}>{i+1}. {s}</span>)}</div><p className="muted">{o.status==='refunded'?'Refunded — fulfillment closed':o.status==='pending'?'Awaiting payment':'Demo fulfillment • no live courier tracking'}</p></>}{!admin&&o.status==='pending'&&<button disabled={busy} onClick={()=>run(async()=>{await request('/orders/'+o.id+'/sandbox-pay','POST');await refresh();M('Sandbox payment completed')})}>Pay in sandbox</button>}{admin&&o.status==='paid'&&idx<3&&<button disabled={busy} onClick={()=>run(async()=>{await request('/orders/'+o.id+'/shipping','PATCH',{status:stages[idx+1]});await refresh()})}>Mark {stages[idx+1]}</button>}</article>})}</div>;
+ return <><header><div className="brand" onClick={()=>T('Shop')}>◈ Market<span>Sphere</span><small>THE EVERYDAY MARKET</small></div><nav>{['Shop','Cart','Orders','Shipping','Warehouse','Inventory',...(user?.role==='seller'?['Seller']:[]),...(user?.role==='admin'?['Admin']:[])].map(t=><button key={t} className={tab===t?'selected':''} onClick={()=>T(t)}>{t}{t==='Cart'&&count>0?' · '+count:''}</button>)}</nav><button className="account" onClick={()=>T('Account')}>{user?'My account':'Sign in'}</button></header><main>{msg&&<div role="status" className="notice">{msg}<button onClick={()=>M('')}>×</button></div>}
+ {tab==='Shop'&&<><section className="hero"><div><small>CURATED COMMERCE / 01</small><h1>Good finds.<br/>Better everyday.</h1><p>Discover independent sellers, thoughtful essentials and real-time stock.</p><button onClick={()=>document.getElementById('catalog')?.scrollIntoView({behavior:'smooth'})}>Explore the collection ↗</button></div><div className="heroart">◈<span>SHOP SMART<br/>LIVE WELL.</span></div></section><div className="benefits"><span>◉ Live stock availability</span><span>◇ Secure sandbox checkout</span><span>↗ Order fulfillment tracking</span></div><section id="catalog"><div className="line"><div><small>THE COLLECTION</small><h2>Find your next favourite</h2></div><input aria-label="Search products" placeholder="Search products…" value={q} onChange={e=>Q(e.target.value)}/></div><div className="filters">{cats.map(c=><button key={c} className={cat===c?'selected':''} onClick={()=>C(c)}>{c}</button>)}</div><div className="products">{visible.map(p=><article className="product" key={p.id}><div className={'art '+p.category}><span>{p.emoji}</span><small>{p.category}</small></div><div className="productbody"><span className={'pill '+(p.stock<=3?'warn':'')}>{p.stock===0?'Sold out':p.stock<=3?'Only '+p.stock+' left':p.stock+' available'}</span><h3>{p.name}</h3><div className="line"><strong>{money(p.price_cents)}</strong><button disabled={!p.stock} onClick={()=>add(p)}>+ Cart</button></div></div></article>)}</div>{!visible.length&&<p>No matching products.</p>}</section><section className="panel"><small>DISCOVERY ENGINE</small><h2>Picked for you</h2><p>{rec?.reason}</p><div className="filters">{rec?.items?.map((p:Product)=><button key={p.id} onClick={()=>{Q(p.name);C('all')}}>{p.emoji} {p.name}</button>)}</div></section></>}
+ {tab==='Account'&&<section className="panel narrow"><h2>{user?'Your account':'Welcome to MarketSphere'}</h2>{user?<><p>{user.email} · {user.role}</p><button onClick={()=>{K('');U(null);O([]);S([]);A({products:[],orders:[]});B({});T('Shop')}}>Sign out</button></>:<div className="stack"><input aria-label="Email" placeholder="Email" type="email" value={email} onChange={e=>E(e.target.value)}/><input aria-label="Password" placeholder="Password (8+ characters)" type="password" value={password} onChange={e=>W(e.target.value)}/><select value={role} onChange={e=>L(e.target.value)}><option value="customer">Customer</option><option value="seller">Seller</option></select><button disabled={busy} onClick={()=>auth('login')}>Sign in</button><button disabled={busy} onClick={()=>auth('register')}>Create account</button></div>}</section>}
+ {tab==='Cart'&&<section><h2>Your shopping bag</h2>{!count&&<p>Your bag is empty.</p>}{Object.values(cart).map(({p,n})=><div className="panel line" key={p.id}><span>{p.emoji} {p.name} × {n}</span><strong>{money(p.price_cents*n)}</strong><button onClick={()=>B(old=>{const next={...old};delete next[p.id];return next})}>Remove</button></div>)}<div className="panel"><h3>Total {money(total)}</h3><button disabled={!count||busy} onClick={()=>{if(!token){T('Account');return}run(async()=>{await request('/orders','POST',{items:Object.values(cart).map(x=>({productId:x.p.id,qty:x.n}))},{'idempotency-key':crypto.randomUUID()});B({});await refresh();T('Orders');M('Order placed')})}}>Checkout</button></div></section>}
+ {tab==='Orders'&&<section><h2>My orders</h2>{!user?<button onClick={()=>T('Account')}>Sign in to see orders</button>:orderCards(orders)}</section>}
+ {tab==='Shipping'&&<section><small>FULFILLMENT CENTER</small><h2>Track your delivery</h2><p>Follow payment and fulfillment milestones. This is a sandbox workflow.</p>{!user?<button onClick={()=>T('Account')}>Sign in to track orders</button>:orderCards(user.role==='admin'?ops.orders:orders,true,user.role==='admin')}</section>}
+ {['Warehouse','Inventory','Seller','Admin'].includes(tab)&&<section><small>OPERATIONS / STOCK CONTROL</small><h2>{tab==='Warehouse'?'Warehouse overview':tab==='Inventory'?'Inventory intelligence':tab+' workspace'}</h2><div className="metrics">{[['Visible SKUs',inventory.length],['Available units',inventory.reduce((s,p)=>s+p.stock,0)],['Low stock',inventory.filter(p=>p.stock>0&&p.stock<=3).length],['Sold out',inventory.filter(p=>p.stock===0).length]].map(([k,v])=><div className="panel" key={k}><small>{k}</small><h2>{v}</h2></div>)}</div>{tab==='Warehouse'&&<div className="panel"><h3>MS-WH-01 · Central fulfillment</h3><p>Logical demo warehouse • shared catalog stock pool</p><p className="muted">Physical location, bins and per-warehouse allocation are not configured. Counts reflect the visible catalog, not a separate warehouse ledger.</p></div>}{tab==='Seller'&&<div className="panel"><h3>List a new product</h3><div className="filters"><input placeholder="Product name" value={form.name} onChange={e=>F({...form,name:e.target.value})}/><select value={form.category} onChange={e=>F({...form,category:e.target.value})}>{cats.slice(1).map(c=><option key={c}>{c}</option>)}</select><input placeholder="Price ₹" type="number" value={form.price} onChange={e=>F({...form,price:e.target.value})}/><input placeholder="Stock" type="number" value={form.stock} onChange={e=>F({...form,stock:e.target.value})}/><button disabled={busy} onClick={()=>run(async()=>{await request('/seller/products','POST',{...form,price:+form.price,stock:+form.stock});await refresh();M('Product listed')})}>Publish</button></div></div>}{stockTable(inventory,!!user&&['seller','admin'].includes(user.role))}{tab==='Admin'&&<><h2>Fulfillment queue</h2>{orderCards(ops.orders,true,true)}</>}</section>}
+ </main><footer>◈ MarketSphere · Commerce with clarity <span>Educational sandbox · No real payments</span></footer></>;
 }

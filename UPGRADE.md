@@ -1,0 +1,6 @@
+# MarketSphere interface upgrade
+Copy web/app/page.tsx, web/app/globals.css and api/src/index.js into the existing project. Keep your existing .env and database volume. Run docker compose up -d --build api web. The API adds shipping_status automatically on startup. Do not use down -v.
+New public registration cannot grant admin. To enable a demo administrator, register admin@example.com as a customer, then run:
+ docker compose exec db psql -U ms -d marketsphere -c "UPDATE users SET role='admin' WHERE email='admin@example.com';"
+Sign out and sign in again. Admin can advance paid orders through packed, shipped and delivered. Warehouse is a logical shared stock pool, not physical warehouse allocation. Catalog metrics cover up to 50 visible products. Product art uses emoji. Payments and shipping are simulated. No external courier or real payment integration. Existing backend race/idempotency and other assessment gaps remain; this is not a full 15-assessment implementation.
+Smoke test: register customer, add product, checkout, sandbox pay, register seller and list product, update seller stock, verify another seller cannot edit it, promote demo admin, advance paid order, sign back in as customer and verify shipping status. Verify pending orders cannot ship.

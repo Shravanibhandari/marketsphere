@@ -23,7 +23,7 @@ const limiter = rateLimit({ windowMs: 60000, limit: 20 });
 app.post(`${V}/auth/register`, limiter, wrap(async (q, s) => {
   const { email, password, role } = q.body;
   if (!/^\S+@\S+\.\S+$/.test(email || '') || (password || '').length < 8) return s.status(400).json({ error: 'Valid email and 8+ char password required' });
-  const r = email === process.env.ADMIN_EMAIL ? 'admin' : role === 'seller' ? 'seller' : 'customer';
+  const r = role === 'seller' ? 'seller' : 'customer';
   try {
     const u = await pool.query('INSERT INTO users(email,password_hash,role) VALUES($1,$2,$3) RETURNING id,email,role', [email, await bcrypt.hash(password, 10), r]);
     s.status(201).json({ token: token(u.rows[0]), user: u.rows[0] });
@@ -52,8 +52,9 @@ app.post(`${V}/seller/products`, auth(['seller', 'admin']), wrap(async (q, s) =>
 }));
 app.get(`${V}/seller/products`, auth(['seller', 'admin']), wrap(async (q, s) =>   // seller isolation
   s.json((await pool.query('SELECT * FROM products WHERE seller_id=$1 ORDER BY id', [q.user.id])).rows)));
-app.patch(`${V}/seller/products/:id/stock`, auth(['seller']), wrap(async (q, s) => {
-  const r = await pool.query('UPDATE products SET stock=$1 WHERE id=$2 AND seller_id=$3 RETURNING *', [q.body.stock, q.params.id, q.user.id]);
+app.patch(`${V}/seller/products/:id/stock`, auth(['seller','admin']), wrap(async (q, s) => {
+  if (!Number.isInteger(q.body.stock) || q.body.stock < 0) return s.status(400).json({error:'Invalid stock'});
+  const r = await pool.query('UPDATE products SET stock=$1 WHERE id=$2 AND (seller_id=$3 OR $4) RETURNING *', [q.body.stock, q.params.id, q.user.id, q.user.role === "admin"]);
   r.rowCount ? s.json(r.rows[0]) : s.status(404).json({ error: 'Not your product' });
 }));
 
@@ -129,6 +130,21 @@ app.get(`${V}/recommendations`, wrap(async (q, s) => {
   s.json({ reason, items });
 }));
 
+
+// Demo fulfillment: persisted separately from payment status.
+app.get(`${V}/operations`, auth(['admin']), wrap(async (_q,s) => {
+  const products = (await pool.query('SELECT * FROM products ORDER BY id')).rows;
+  const orders = (await pool.query('SELECT id,total_cents,status,shipping_status,created_at FROM orders ORDER BY id DESC LIMIT 100')).rows;
+  s.json({products,orders});
+}));
+app.patch(`${V}/orders/:id/shipping`, auth(['admin']), wrap(async (q,s) => {
+  const previous = {packed:'awaiting',shipped:'packed',delivered:'shipped'}[q.body.status];
+  if (!previous) return s.status(400).json({error:'Invalid shipping status'});
+  const r = await pool.query("UPDATE orders SET shipping_status=$1 WHERE id=$2 AND status='paid' AND shipping_status=$3 RETURNING *",[q.body.status,q.params.id,previous]);
+  r.rowCount ? s.json(r.rows[0]) : s.status(409).json({error:'Order must be paid and follow fulfillment sequence'});
+}));
+
 app.use((err, req, res, _n) => { console.error(JSON.stringify({ rid: req.id, err: err.message })); res.status(500).json({ error: 'Internal error', requestId: req.id }); });
+await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_status TEXT NOT NULL DEFAULT 'awaiting' CHECK (shipping_status IN ('awaiting','packed','shipped','delivered'))");
 const server = app.listen(process.env.PORT || 5101, () => console.log('API up'));
 process.on('SIGTERM', () => server.close(() => pool.end()));
